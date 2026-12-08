@@ -1,0 +1,237 @@
+views {
+  // ============================================================
+  // 1. SYSTEM LANDSCAPE OVERVIEW
+  // ============================================================
+  view index {
+    title '1. Home Network Landscape'
+    description 'High-level overview of household actors, segmented client zones, UniFi core, hosted platforms, and external cloud dependencies.'
+
+    include
+      admin,
+      family,
+      kids,
+      guests,
+      friends,
+      personalDevices,
+      workLaptop,
+      schoolLaptops,
+      iotDevices,
+      mediaDevices,
+      guestDevices,
+      networkCore,
+      k3s,
+      nas,
+      haos,
+      dmzGameHost,
+      ups,
+      ispWan,
+      cloudflareR2,
+      googleAuth,
+      googleOne,
+      corpVpn
+
+    autoLayout TopBottom
+  }
+
+  // ============================================================
+  // 2. SERVICES, SSO & DNS PLATFORM
+  // ============================================================
+  view services_platform {
+    title '2. Services Platform (k3s, NAS, HAOS & SSO)'
+    description 'Internal service architecture across the 4x Pi 5 k3s cluster, NAS NUC, and HAOS NUC: VIPs, Traefik forward-auth, Authentik + Google OAuth, dual AdGuard sync, and monitoring.'
+
+    include
+      personalDevices,
+      mediaDevices,
+      iotDevices,
+      networkCore.ucgUltra,
+      k3s,
+      k3s.*,
+      nas,
+      nas.*,
+      haos,
+      haos.*,
+      cloudflareDns,
+      googleAuth,
+      llmProviders,
+      ntfy
+
+    exclude
+      k3s.luanti,
+      k3s.tailscaleRouter,
+      nas.rcloneKids,
+      nas.backupAgent
+
+    autoLayout LeftRight
+  }
+
+  // ============================================================
+  // 3. VLAN SEGMENTATION & DEPLOYMENT TOPOLOGY
+  // ============================================================
+  deployment view network_segmentation {
+    title '3. VLAN Segmentation & Deployment Map'
+    description 'All 9 VLANs (Mgmt on Default VLAN 1, Servers on VLAN 4, Trusted, Kids, Work, IoT, Media, Guest, DMZ) and how hosts/services deploy across them.'
+
+    include
+      home.vlan1Mgmt,
+      home.vlan1Mgmt.*,
+      home.vlan4Servers,
+      home.vlan4Servers.*,
+      home.vlan10Trusted.**,
+      home.vlan15Kids.**,
+      home.vlan20Work.**,
+      home.vlan30Iot.**,
+      home.vlan40Media.**,
+      home.vlan50Guest.**,
+      home.vlan70Dmz.**,
+      cloud.ispWan,
+      cloud.corpVpn
+
+    style home.vlan1Mgmt { color zone-mgmt }
+    style home.vlan4Servers { color zone-servers }
+    style home.vlan10Trusted { color zone-trusted }
+    style home.vlan15Kids { color zone-kids }
+    style home.vlan20Work { color zone-work }
+    style home.vlan30Iot { color zone-iot }
+    style home.vlan40Media { color zone-media }
+    style home.vlan50Guest { color zone-guest }
+    style home.vlan70Dmz { color zone-dmz }
+
+    autoLayout TopBottom
+  }
+
+  // ============================================================
+  // 4. PHYSICAL TOPOLOGY, OFFICE TRUNK & UPS/POE POWER PATH
+  // ============================================================
+  deployment view physical_power {
+    title '4. Physical Cabling, Office Trunk & UPS/PoE Power'
+    description 'Physical switch/trunk topology, Cat 6a office runs, 1 GbE UCG LAN ceiling, and how the UPS backs the 4x Pi 5 k3s cluster and APs via US-48 PoE.'
+
+    include
+      cloud.ispWan,
+      home.rackPower,
+      home.rackPower.ups,
+      home.vlan1Mgmt.ucgHost,
+      home.vlan1Mgmt.switchHost,
+      home.vlan1Mgmt.apNodes,
+      home.vlan1Mgmt.officeCloset,
+      home.vlan4Servers.piCluster,
+      home.vlan4Servers.nasNuc,
+      home.vlan4Servers.haosNuc,
+      home.vlan10Trusted
+
+    autoLayout LeftRight
+  }
+
+  // ============================================================
+  // 5. 3-2-1 BACKUPS & KIDS ZERO-INBOUND DRIVE PULL
+  // ============================================================
+  view backups_pipeline {
+    title '5. 3-2-1 Vendor-Diverse Backups & Kids Drive Pull'
+    description 'Tier 1 NAS ZFS mirror/sanoid, Tier 2 Cloudflare R2 (independent vendor), Tier 3 Google One / LLC Shared Drive, UniFi API/SCP backup pull, and kids school Drive pull.'
+
+    include
+      kids,
+      schoolLaptops,
+      googleDriveSchool,
+      nas,
+      nas.rcloneKids,
+      nas.nasStorage,
+      nas.immich,
+      nas.backupAgent,
+      networkCore.ucgUltra,
+      cloudflareR2,
+      googleOne,
+      ntfy
+
+    autoLayout LeftRight
+  }
+
+  // ============================================================
+  // 6. REMOTE ACCESS, PUBLIC IMMICH & GAME SERVERS
+  // ============================================================
+  view remote_and_games {
+    title '6. Remote Access, Public Immich & Game Servers'
+    description 'WireGuard VPN + split DNS for family, grey-cloud TCP 443 for Immich (avoiding Cloudflare 100 MB cap), and Tailscale Option A vs. DMZ Option B for Luanti/Veloren.'
+
+    include
+      family,
+      kids,
+      friends,
+      personalDevices,
+      schoolLaptops,
+      ispWan,
+      cloudflareDns,
+      networkCore.ucgUltra,
+      k3s.traefik,
+      k3s.authentik,
+      k3s.adguardPrimary,
+      k3s.luanti,
+      k3s.tailscaleRouter,
+      nas.immich,
+      dmzGameHost,
+      tailscaleCoord,
+      googleAuth
+
+    autoLayout LeftRight
+  }
+
+  // ============================================================
+  // 7. DYNAMIC SEQUENCE — WHOLE-HOME SSO LOGIN FLOW
+  // ============================================================
+  dynamic view flow_sso_login {
+    variant sequence
+    title '7. Flow: Whole-Home SSO Login (Google via Authentik)'
+    description 'How a family member on Trusted LAN or WireGuard authenticates to an internal service via Traefik forward-auth, Authentik, and Google OAuth2.'
+
+    family -> personalDevices 'Opens service.home.<domain>'
+    personalDevices -> k3s.adguardPrimary 'DNS lookup *.home.<domain> -> Traefik VIP'
+    personalDevices -> k3s.traefik 'HTTPS request (TCP 443)'
+    k3s.traefik -> k3s.authentik 'Forward-auth check (embedded outpost)'
+    k3s.authentik -> personalDevices 'Redirect to auth.home.<domain> ("Log in with Google")'
+    personalDevices -> googleAuth 'OIDC login (openid email profile)'
+    googleAuth -> k3s.authentik 'OAuth callback -> Authentik verifies email allowlist'
+    k3s.authentik -> k3s.traefik 'Sets authenticated session & group headers'
+    k3s.traefik -> nas.immich 'Proxies authorized request to backend service'
+
+    include
+      family,
+      personalDevices,
+      k3s.adguardPrimary,
+      k3s.traefik,
+      k3s.authentik,
+      googleAuth,
+      nas.immich
+  }
+
+  // ============================================================
+  // 8. DYNAMIC SEQUENCE — KIDS SCHOOL LAPTOP SAVE FLOW
+  // ============================================================
+  dynamic view flow_kids_save {
+    variant sequence
+    title '8. Flow: Kids School Laptop Zero-Inbound Save'
+    description 'Kids save projects on unmanaged school laptops with zero inbound LAN ports or family credentials on the school device.'
+
+    kids -> schoolLaptops 'Creates drawing/doc on school laptop'
+    schoolLaptops -> googleDriveSchool 'Saves file into shared homeworks-backups folder'
+    nas.rcloneKids -> googleDriveSchool 'Scheduled rclone sync pulls shared folder (read-only)'
+    nas.rcloneKids -> nas.nasStorage 'Writes into /mnt/nas/kids/<child>/drive'
+    nas.immich -> nas.nasStorage 'External library auto-ingests into child Immich account'
+    nas.backupAgent -> nas.nasStorage 'Reads ZFS snapshot / restic repo'
+    parallel {
+      nas.backupAgent -> cloudflareR2 'Tier 2 encrypted offsite backup (R2)'
+      nas.backupAgent -> googleOne 'Tier 3 encrypted offsite backup (Google One)'
+    }
+
+    include
+      kids,
+      schoolLaptops,
+      googleDriveSchool,
+      nas.rcloneKids,
+      nas.nasStorage,
+      nas.immich,
+      nas.backupAgent,
+      cloudflareR2,
+      googleOne
+  }
+}

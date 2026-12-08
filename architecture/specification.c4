@@ -1,0 +1,207 @@
+specification {
+  color zone-mgmt #475569
+  color zone-servers #2563EB
+  color zone-trusted #16A34A
+  color zone-work #DC2626
+  color zone-kids #D97706
+  color zone-iot #9333EA
+  color zone-media #0891B2
+  color zone-guest #64748B
+  color zone-dmz #EA580C
+  color power-ups #CA8A04
+
+  // Logical element kinds
+  element person {
+    notation 'Household / External User'
+    style {
+      shape person
+      color primary
+    }
+  }
+
+  element clientDevice {
+    notation 'Client Endpoint'
+    style {
+      shape browser
+      color zone-trusted
+    }
+  }
+
+  element mobileDevice {
+    notation 'Mobile / Personal Device'
+    style {
+      shape mobile
+      color zone-trusted
+    }
+  }
+
+  element networkGear {
+    notation 'UniFi Network Infrastructure'
+    style {
+      shape rectangle
+      color zone-mgmt
+    }
+  }
+
+  element powerInfra {
+    notation 'Power / UPS Infrastructure'
+    style {
+      shape rectangle
+      color power-ups
+    }
+  }
+
+  element platform {
+    notation 'Host / Compute Platform'
+    style {
+      shape rectangle
+      color zone-servers
+    }
+  }
+
+  element service {
+    notation 'Hosted Service'
+    style {
+      shape component
+      color zone-servers
+    }
+  }
+
+  element storage {
+    notation 'Storage / Volume'
+    style {
+      shape cylinder
+      color zone-servers
+    }
+  }
+
+  element externalService {
+    notation 'External Cloud / SaaS'
+    style {
+      shape rectangle
+      color muted
+    }
+  }
+
+  // Relationship kinds
+  relationship https {
+    technology 'HTTPS / TLS 443'
+    color blue
+    line solid
+  }
+
+  relationship dns {
+    technology 'DNS UDP/TCP 53'
+    color sky
+    line dashed
+  }
+
+  relationship vpn {
+    technology 'WireGuard / Tailscale UDP'
+    color green
+    line solid
+  }
+
+  relationship storageIo {
+    technology 'SMB / NFS'
+    color indigo
+    line solid
+  }
+
+  relationship backup {
+    technology 'restic / rclone (encrypted)'
+    color amber
+    line dashed
+  }
+
+  relationship control {
+    technology 'Local Control / Telemetry'
+    color zone-iot
+    line dotted
+  }
+
+  relationship auth {
+    technology 'OIDC / Forward-Auth'
+    color green
+    line dashed
+  }
+
+  relationship game {
+    technology 'Game UDP (30000 / 14004)'
+    color zone-dmz
+    line solid
+  }
+
+  relationship power {
+    technology 'UPS Battery / PoE'
+    color power-ups
+    line dashed
+  }
+
+  relationship trunk {
+    technology 'Ethernet / Tagged VLAN Trunk'
+    color slate
+    line solid
+  }
+
+  // Tags for filtering & semantic grouping
+  tag mgmt { color zone-mgmt }
+  tag servers { color zone-servers }
+  tag trusted { color zone-trusted }
+  tag work { color zone-work }
+  tag kids { color zone-kids }
+  tag iot { color zone-iot }
+  tag media { color zone-media }
+  tag guest { color zone-guest }
+  tag dmz { color zone-dmz }
+  tag external { color muted }
+  tag ups-backed { color power-ups }
+  tag poe-powered { color amber }
+  tag backup-path { color amber }
+  tag optional { color gray }
+
+  // Deployment node kinds
+  deploymentNode site {
+    notation 'Physical Location / Cloud'
+    style {
+      color slate
+      opacity 10%
+    }
+  }
+
+  deploymentNode vlan {
+    notation '802.1Q VLAN / Firewall Zone'
+    style {
+      color primary
+      opacity 15%
+      border dashed
+    }
+  }
+
+  deploymentNode hardware {
+    notation 'Physical Hardware Host'
+    style {
+      color secondary
+      opacity 20%
+    }
+  }
+
+  deploymentNode k3sCluster {
+    notation 'k3s Cluster (4x Pi 5 PoE+NVMe)'
+    style {
+      color zone-servers
+      icon tech:kubernetes
+      multiple true
+      opacity 20%
+    }
+  }
+
+  deploymentNode powerZone {
+    notation 'UPS-Backed Power Domain'
+    style {
+      color power-ups
+      opacity 12%
+      border dotted
+    }
+  }
+}

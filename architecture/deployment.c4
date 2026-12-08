@@ -1,0 +1,150 @@
+deployment {
+  site home 'Home Network (10.10.x.0/24)' {
+    description 'Segmented UniFi home network with PoE-powered k3s cluster, NAS NUC, HAOS NUC, and Cat 6a office trunk.'
+
+    powerZone rackPower 'Core Rack & UPS Power Domain' {
+      #ups-backed
+      summary '~1500VA / 900W+ UPS protecting Gateway, US-48 PoE (4x Pi 5s + APs), NAS, and HAOS'
+      instanceOf ups
+    }
+
+    vlan vlan1Mgmt 'VLAN 1 — Mgmt (Default, 10.10.5.0/24)' {
+      #mgmt
+      summary 'Untagged native management VLAN for all UniFi gear'
+
+      hardware ucgHost 'UniFi UCG Ultra' {
+        #ups-backed
+        technology '2.5G WAN · 4x 1GbE LAN · ZBF · WireGuard'
+        instanceOf networkCore.ucgUltra
+      }
+
+      hardware switchHost 'UniFi US-48-500W PoE' {
+        #ups-backed
+        technology '48x 1GbE PoE+ · 2x 10G SFP+ · L2'
+        instanceOf networkCore.us48Poe
+      }
+
+      hardware apNodes 'UniFi WiFi APs (1-2x)' {
+        #poe-powered #ups-backed
+        technology 'PoE+ from US-48 / Office Switch'
+        instanceOf networkCore.unifiAps
+      }
+
+      hardware officeCloset 'Office-Above-Garage Closet' {
+        technology '2x Cat 6a Trunks (10G-ready cabling)'
+        instanceOf networkCore.officeSwitch
+      }
+    }
+
+    vlan vlan4Servers 'VLAN 4 — Servers (10.10.4.0/24)' {
+      #servers
+      summary 'Pi 5 k3s cluster (.100-.103), k3s VIPs, NAS NUC, and HAOS NUC'
+
+      k3sCluster piCluster '4x Raspberry Pi 5 (10.10.4.100-.103)' {
+        #poe-powered #ups-backed
+        technology '8GB RAM · 1TB NVMe + PoE HAT (powered by US-48) · NUT clients'
+        instanceOf k3s.kubeVip
+        instanceOf k3s.traefik
+        instanceOf k3s.authentik
+        instanceOf k3s.adguardPrimary
+        instanceOf k3s.adguardSync
+        instanceOf k3s.certManager
+        instanceOf k3s.longhorn
+        instanceOf k3s.monitoring
+        instanceOf k3s.luanti
+        instanceOf k3s.tailscaleRouter
+        instanceOf k3s.hermesAgents
+      }
+
+      hardware nasNuc 'NAS / Media Intel NUC' {
+        #ups-backed
+        technology 'ZFS Mirror · 2.5GbE NIC (1G active) · NUT client'
+        instanceOf nas.nasStorage
+        instanceOf nas.immich
+        instanceOf nas.jellyfin
+        instanceOf nas.rcloneKids
+        instanceOf nas.backupAgent
+      }
+
+      hardware haosNuc 'Spare Intel NUC (HAOS)' {
+        #ups-backed
+        technology 'Bare-metal Home Assistant OS · NUT client'
+        instanceOf haos.homeAssistant
+        instanceOf haos.adguardSecondary
+      }
+    }
+
+    vlan vlan10Trusted 'VLAN 10 — Trusted (10.10.10.0/24)' {
+      #trusted
+      summary 'Home SSID (WPA3) + Office & Wired Access Ports'
+      instanceOf personalDevices
+    }
+
+    vlan vlan15Kids 'VLAN 15 — Kids School Laptops (10.10.15.0/24)' {
+      #kids
+      summary 'Kids SSID (WPA3) · Unmanaged endpoints · Filtered DNS + WAN only (Option A)'
+      instanceOf schoolLaptops
+    }
+
+    vlan vlan20Work 'VLAN 20 — Work (10.10.20.0/24)' {
+      #work
+      summary 'Work SSID (WPA3) + Dock Port · Internet-only, Public DNS 1.1.1.1'
+      instanceOf workLaptop
+    }
+
+    vlan vlan30Iot 'VLAN 30 — IoT (10.10.30.0/24)' {
+      #iot
+      summary 'IoT SSID (2.4 GHz WPA2) + IoT-PoE Ports · Filtered DNS, HA initiates inbound'
+      instanceOf iotDevices
+    }
+
+    vlan vlan40Media 'VLAN 40 — Media (10.10.40.0/24)' {
+      #media
+      summary 'Smart TVs & Android TV · Filtered DNS + 443 to Traefik VIP + mDNS casting'
+      instanceOf mediaDevices
+    }
+
+    vlan vlan50Guest 'VLAN 50 — Guest (10.10.50.0/24)' {
+      #guest
+      summary 'Guest SSID · Captive portal, client-isolated, rate-limited, public DNS'
+      instanceOf guestDevices
+    }
+
+    vlan vlan70Dmz 'VLAN 70 — DMZ (10.10.70.0/24)' {
+      #dmz #optional
+      summary 'Isolated DMZ for optional public UDP game server (Option B)'
+      instanceOf dmzGameHost
+    }
+
+    // Physical & Power deployment relationships
+    rackPower.ups -[power]-> vlan1Mgmt.ucgHost 'AC battery backup'
+    rackPower.ups -[power]-> vlan1Mgmt.switchHost 'AC battery backup (covers PoE load)'
+    rackPower.ups -[power]-> vlan4Servers.nasNuc 'AC battery backup + NUT shutdown'
+    rackPower.ups -[power]-> vlan4Servers.haosNuc 'AC battery backup + NUT shutdown'
+
+    vlan1Mgmt.ucgHost -[trunk]-> vlan1Mgmt.switchHost '1 GbE trunk (inter-VLAN router-on-a-stick)'
+    vlan1Mgmt.switchHost -[power]-> vlan4Servers.piCluster '4x 1GbE + PoE+ (NVMe+PoE HATs)'
+    vlan1Mgmt.switchHost -[power]-> vlan1Mgmt.apNodes '1GbE + PoE+ tagged VLAN trunks'
+    vlan1Mgmt.switchHost -[trunk]-> vlan1Mgmt.officeCloset '2x Cat 6a trunks (Run A active, Run B spare/LACP)'
+    vlan1Mgmt.switchHost -[trunk]-> vlan4Servers.nasNuc '1GbE Servers access port (VLAN 4)'
+    vlan1Mgmt.switchHost -[trunk]-> vlan4Servers.haosNuc '1GbE Servers access port (VLAN 4)'
+    vlan1Mgmt.officeCloset -[trunk]-> vlan10Trusted 'Office desktop access ports (VLAN 10)'
+    vlan1Mgmt.officeCloset -[power]-> vlan1Mgmt.apNodes 'Optional PoE+ feed for office AP'
+  }
+
+  site cloud 'Internet & External Providers' {
+    #external
+    instanceOf ispWan
+    instanceOf cloudflareDns
+    instanceOf cloudflareR2
+    instanceOf googleAuth
+    instanceOf googleDriveSchool
+    instanceOf googleOne
+    instanceOf ntfy
+    instanceOf tailscaleCoord
+    instanceOf corpVpn
+    instanceOf llmProviders
+  }
+
+  cloud.ispWan -[trunk]-> home.vlan1Mgmt.ucgHost '2.5 GbE WAN (Static IPv4)'
+}

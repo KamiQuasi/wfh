@@ -1,0 +1,17 @@
+{
+  "$schema": "https://likec4.dev/schemas/config.json",
+  "name": "wfh-network",
+  "title": "WFH Home Network Architecture",
+  "implicitViews": true,
+  "metadata": {
+    "repo": "wfh",
+    "plan": "../PLAN.md"
+  },
+  "styles": {
+    "defaults": {
+      "relationship": {
+        "arrow": "vee"
+      }
+    }
+  }
+}

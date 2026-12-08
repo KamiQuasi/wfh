@@ -1,0 +1,501 @@
+model {
+  // ============================================================
+  // ACTORS
+  // ============================================================
+  admin = person 'Home Admin' {
+    #trusted #mgmt
+    description 'Manages network, k3s, NAS, and local passkey admin accounts.'
+  }
+
+  family = person 'Family Members' {
+    #trusted
+    description 'Uses personal phones/desktops at home and via WireGuard remotely; signs in via Authentik or Google.'
+  }
+
+  kids = person 'Kids (School Laptops)' {
+    #kids
+    description 'Uses school-managed laptops (treated as unmanaged endpoints). Saves work via Google Drive pull; browses photos via Immich.'
+  }
+
+  guests = person 'House Guests' {
+    #guest
+    description 'Temporary WiFi access via captive portal, client-isolated and rate-limited.'
+  }
+
+  friends = person 'Remote Game Friends' {
+    #dmz #external
+    description 'Joins Luanti/Veloren via Tailscale ACL (Option A default) or DMZ UDP port (Option B).'
+  }
+
+  // ============================================================
+  // CLIENT ENDPOINTS
+  // ============================================================
+  personalDevices = mobileDevice 'Personal Devices' {
+    #trusted
+    technology 'Phones, 2x Fedora NUC Desktops, Bazzite PC'
+    summary 'Trusted VLAN (10) endpoints'
+    description 'Family phones, Fedora desktops, and Bazzite gaming PC. Full access to *.home.<domain>, SMB/NFS, casting, and WireGuard off-LAN.'
+  }
+
+  workLaptop = clientDevice 'Work Laptop' {
+    #work
+    technology 'Lenovo Fedora CSB (Corporate)'
+    summary 'Work VLAN (20) — internet-only, public DNS'
+    style {
+      color zone-work
+      icon tech:fedora
+    }
+    description 'Strictly isolated from all internal VLANs in both directions. Uses public DNS (1.1.1.1), never home AdGuard.'
+  }
+
+  schoolLaptops = clientDevice 'Kids School Laptops' {
+    #kids
+    technology 'School MDM-Managed Devices'
+    summary 'Kids VLAN (15) — zero LAN access (Option A default)'
+    style {
+      color zone-kids
+    }
+    description 'Treated as unmanaged endpoints. Filtered DNS via AdGuard, WAN only by default (Option B adds TCP 443 -> Traefik VIP only).'
+  }
+
+  iotDevices = clientDevice 'IoT Appliances & PoE Lights' {
+    #iot
+    technology 'WiFi 2.4 GHz (WPA2) & PoE'
+    summary 'IoT VLAN (30) — cannot initiate local connections'
+    style {
+      shape rectangle
+      color zone-iot
+    }
+    description 'Oven, fridge, dishwasher, smart plugs, bulbs, and PoE lights. DNS to AdGuard only; outbound WAN 53/853 blocked.'
+  }
+
+  mediaDevices = clientDevice 'Smart TVs & Android TV' {
+    #media
+    technology 'Media VLAN (40)'
+    summary '443 -> Traefik VIP (Jellyfin) & DNS only'
+    style {
+      shape rectangle
+      color zone-media
+    }
+    description 'Reaches Jellyfin via HTTPS/Quick Connect and receives mDNS casting from Trusted.'
+  }
+
+  guestDevices = mobileDevice 'Guest Devices' {
+    #guest
+    technology 'Guest VLAN (50)'
+    summary 'Captive portal, client-isolated, public DNS'
+    style {
+      color zone-guest
+    }
+  }
+
+  // ============================================================
+  // NETWORK & POWER INFRASTRUCTURE
+  // ============================================================
+  networkCore = networkGear 'UniFi Network Core' {
+    #mgmt
+    description 'UniFi gateway, core PoE switch, WiFi APs, and office closet switch.'
+
+    ucgUltra = networkGear 'UCG Ultra Gateway' {
+      #mgmt #ups-backed
+      technology 'UniFi OS · 2.5G WAN / 1G LAN · ZBF · WireGuard'
+      summary 'Inter-VLAN router, Zone-Based Firewall, WireGuard VPN server'
+      style {
+        icon aws:network-firewall
+      }
+      metadata {
+        vlan 'VLAN 1 (Mgmt, 10.10.5.1)'
+        limitation '1 GbE LAN ports cap inter-VLAN throughput at ~1 Gbps'
+      }
+    }
+
+    us48Poe = networkGear 'US-48-500W Core Switch' {
+      #mgmt #ups-backed
+      technology '48x 1GbE PoE+ · 2x 10G SFP+ · L2'
+      summary 'Per-port VLANs & PoE power for 4x Pi 5s, APs, and PoE lights'
+      metadata {
+        vlan 'VLAN 1 (Mgmt, untagged native)'
+        poeBudget '500W total'
+      }
+    }
+
+    unifiAps = networkGear 'UniFi WiFi APs (1-2x)' {
+      #mgmt #poe-powered #ups-backed
+      technology 'U7 Pro / U6+ · Wireless Meshing Disabled'
+      summary '5 VLAN-tagged SSIDs: Home, Work, IoT (2.4G), Guest, Kids'
+      metadata {
+        ssids 'Home (10), Work (20), IoT (30), Guest (50), Kids (15)'
+      }
+    }
+
+    officeSwitch = networkGear 'Office Closet PoE+ Switch' {
+      #mgmt
+      technology 'UniFi Fanless 5-8p PoE+ (USW-Lite-8-PoE / Flex)'
+      summary 'Fed by 2x Cat 6a trunks from US-48; feeds office desktops & future AP'
+      metadata {
+        trunks '2x Cat 6a (10G-capable cabling, 1G active today)'
+      }
+    }
+  }
+
+  ups = powerInfra 'UPS + NUT Server' {
+    #ups-backed
+    technology '~1500VA / 900W+ Pure Sine Wave · NUT'
+    summary 'Backs UCG, US-48 (incl. PoE Pis & APs), NAS NUC, and HAOS NUC'
+    description 'Triggers graceful NUT shutdown on all 4 PoE-powered Pis (etcd/Longhorn safety), NAS NUC, and HAOS NUC before battery exhaustion.'
+  }
+
+  // ============================================================
+  // SERVICES PLATFORM — K3S CLUSTER (4x PI 5 NVMe + PoE HAT)
+  // ============================================================
+  k3s = platform 'k3s Services Platform (4x Pi 5)' {
+    #servers #poe-powered #ups-backed
+    technology 'k3s v1.32.3 · 4x Pi 5 8GB · 1TB NVMe + PoE HAT'
+    summary '10.10.4.100-.103 · Core SSO, DNS, Ingress, Storage, Monitoring'
+    style {
+      icon tech:kubernetes
+    }
+
+    kubeVip = service 'kube-vip / MetalLB' {
+      #servers
+      technology 'L2 Floating VIPs (10.10.4.x)'
+      summary 'Provides stable VIPs for Traefik and AdGuard Home'
+    }
+
+    traefik = service 'Traefik Ingress' {
+      #servers
+      technology 'Traefik + Authentik Forward-Auth Middleware'
+      summary 'HTTPS reverse proxy for *.home.<domain> and public immich.<domain>'
+      style {
+        icon tech:traefik-proxy
+      }
+    }
+
+    authentik = service 'Authentik SSO & Outpost' {
+      #servers
+      technology 'OIDC IdP + Embedded Forward-Auth Outpost'
+      summary 'auth.home.<domain> · Local passkeys (admins) + Google OAuth brokering'
+      style {
+        icon aws:shield
+      }
+    }
+
+    adguardPrimary = service 'AdGuard Home (Primary)' {
+      #servers
+      technology 'k3s VIP · externalTrafficPolicy: Local'
+      summary 'DNS filtering, *.home.<domain> rewrites & split-DNS immich.<domain>'
+    }
+
+    adguardSync = service 'adguardhome-sync' {
+      #servers
+      technology 'Config & Rewrite Sync Daemon'
+      summary 'Keeps k3s primary and HAOS secondary AdGuard identical'
+    }
+
+    certManager = service 'cert-manager' {
+      #servers
+      technology 'Cloudflare DNS-01 ACME Issuer'
+      summary 'Wildcard *.home.<domain> + public immich.<domain> TLS certs'
+    }
+
+    longhorn = storage 'Longhorn Storage' {
+      #servers
+      technology '2-Replica Distributed NVMe Storage'
+      summary 'Persistent volumes across Pi 5 1TB NVMe drives (NUT-protected)'
+    }
+
+    monitoring = service 'Monitoring & Alerting' {
+      #servers
+      technology 'kube-prometheus-stack · Grafana · Uptime Kuma'
+      summary 'Metrics (node_exporter, unifi-exporter), UDP game probes, ntfy alerts'
+      style {
+        icon tech:grafana
+      }
+    }
+
+    luanti = service 'Luanti Game Server' {
+      #servers #dmz #optional
+      technology 'UDP 30000 · k3s StatefulSet / DMZ Host'
+      summary 'Family & friends sandbox server (Tailscale Option A default)'
+    }
+
+    tailscaleRouter = service 'Tailscale Subnet Router' {
+      #servers #optional
+      technology 'Tailscale ACLs'
+      summary 'Game server friend access (Option A) & optional family VPN fallback'
+    }
+
+    hermesAgents = service 'Hermes Agents (Per-Member)' {
+      #servers #optional
+      technology 'nousresearch/hermes-agent (ARM64) · 1 Namespace & Pod / Person'
+      summary 'hermes-<member>.home.<domain> · Webapp :9120, OIDC, RFC1918-blocked NetworkPolicy'
+      style {
+        multiple true
+      }
+      metadata {
+        isolation '1 namespace, 1 RWO Longhorn PVC, automountServiceAccountToken: false'
+        egress 'DNS + public HTTPS 443 only (RFC1918 & link-local blocked)'
+      }
+    }
+  }
+
+  // ============================================================
+  // NAS NUC (STORAGE + MEDIA + BACKUPS)
+  // ============================================================
+  nas = platform 'NAS / Media NUC' {
+    #servers #ups-backed
+    technology 'Intel NUC · ZFS Mirror · Sanoid · restic · rclone'
+    summary '10.10.4.x · Crown-jewel storage, Immich, Jellyfin, and backup hub'
+    style {
+      icon tech:linux
+    }
+
+    nasStorage = storage 'ZFS Mirror Storage' {
+      #servers #backup-path
+      technology 'ZFS Mirror + Sanoid Snapshots · SMB / NFS'
+      summary 'Tier 1 local storage for photos, docs, media, and UniFi backups'
+    }
+
+    immich = service 'Immich Photos' {
+      #servers
+      technology 'Immich · OIDC (Authentik) + External Libraries'
+      summary 'Family photo hub (immich.<domain> public + split DNS on LAN/VPN)'
+    }
+
+    jellyfin = service 'Jellyfin Media' {
+      #servers
+      technology 'Jellyfin · SSO Plugin + Quick Connect (TVs)'
+      summary 'jellyfin.home.<domain> · Internal-only streaming to Trusted & Media'
+    }
+
+    rcloneKids = service 'Kids Drive Pull (rclone)' {
+      #servers #kids #backup-path
+      technology 'Scheduled rclone sync -> /mnt/nas/kids/<child>/drive'
+      summary 'Zero-inbound pull from kids shared school Drive folders into Immich'
+    }
+
+    backupAgent = service 'Backup & UniFi Pull Engine' {
+      #servers #backup-path
+      technology 'restic (S3/rclone) + UniFi API/SCP Backup Pull'
+      summary 'Encrypted 3-2-1 offsite pushes (R2 + Google One/Workspace) + UniFi pulls'
+    }
+  }
+
+  // ============================================================
+  // HAOS NUC (IOT CONTROL PLANE + SECONDARY DNS)
+  // ============================================================
+  haos = platform 'Home Assistant OS NUC' {
+    #servers #ups-backed
+    technology 'Bare-Metal HAOS · Spare Intel NUC'
+    summary '10.10.4.x · IoT control plane + independent secondary AdGuard DNS'
+
+    homeAssistant = service 'Home Assistant' {
+      #servers
+      technology 'HAOS + HACS hass-oidc-auth'
+      summary 'Initiates control connections into IoT (30) and Media (40)'
+    }
+
+    adguardSecondary = service 'AdGuard Home (Secondary)' {
+      #servers
+      technology 'HAOS Add-on · Independent of k3s'
+      summary 'Survives k3s maintenance/outages; synced by adguardhome-sync'
+    }
+  }
+
+  // ============================================================
+  // DMZ GAME HOST (OPTION B PUBLIC / VELOREN)
+  // ============================================================
+  dmzGameHost = platform 'DMZ Game Host (Optional)' {
+    #dmz #optional
+    technology 'VLAN 70 (10.10.70.x) · Luanti UDP 30000 / Veloren UDP 14004'
+    summary 'Isolated public game host (Option B only); zero access to internal VLANs'
+    style {
+      color zone-dmz
+    }
+  }
+
+  // ============================================================
+  // EXTERNAL SERVICES & CLOUD
+  // ============================================================
+  ispWan = externalService 'ISP Static WAN' {
+    #external
+    technology 'Static IPv4 · 2.5 GbE WAN'
+    summary 'Public internet uplink to UCG Ultra'
+  }
+
+  cloudflareDns = externalService 'Cloudflare DNS' {
+    #external
+    technology 'Authoritative DNS (Grey-Cloud A + DNS-01)'
+    summary 'Hosts <domain> records (grey-cloud for immich to avoid 100 MB cap)'
+    style {
+      icon tech:cloudflare-icon
+    }
+  }
+
+  cloudflareR2 = externalService 'Cloudflare R2 (Tier 2)' {
+    #external #backup-path
+    technology 'S3-Compatible Object Storage (Encrypted restic)'
+    summary 'Independent offsite vendor (~$3-8/mo; bucket-scoped token)'
+    style {
+      shape bucket
+      icon tech:cloudflare-icon
+    }
+  }
+
+  googleAuth = externalService 'Google OAuth2 (IdP)' {
+    #external
+    technology 'Published OAuth Apps (Family + School Kids)'
+    summary 'Brokers Google login into Authentik (allowlisted by email in Authentik)'
+    style {
+      icon tech:google-icon
+    }
+  }
+
+  googleDriveSchool = externalService 'Kids School Google Drive' {
+    #external #kids #backup-path
+    technology 'School MDM Google Workspace Drive'
+    summary 'Shared read-only folder pulled by NAS rclone sync (transient transport)'
+    style {
+      icon tech:google-drive
+    }
+  }
+
+  googleOne = externalService 'Google One 5TB / LLC Drive (Tier 3)' {
+    #external #backup-path
+    technology 'rclone / restic-via-rclone (Encrypted)'
+    summary 'Third backup copy (personal family on Google One; LLC artifacts on Shared Drive)'
+    style {
+      shape bucket
+      icon tech:google-one
+    }
+  }
+
+  ntfy = externalService 'ntfy Push Alerts' {
+    #external
+    technology 'HTTPS Push Notifications'
+    summary 'Delivers Prometheus, Uptime Kuma, NUT, and restic check alerts to phone'
+  }
+
+  tailscaleCoord = externalService 'Tailscale Control Plane' {
+    #external #optional
+    technology 'WireGuard Mesh Coordination & ACLs'
+    summary 'Coordinates Option A game-friend ACLs and optional family VPN fallback'
+  }
+
+  corpVpn = externalService 'Corporate VPN & Public DNS' {
+    #external #work
+    technology 'Corp VPN + 1.1.1.1 Public DNS'
+    summary 'Only destination reachable from Work VLAN (20)'
+  }
+
+  llmProviders = externalService 'LLM APIs (OpenRouter / Providers)' {
+    #external #optional
+    technology 'HTTPS 443 · Separate Spend-Capped API Key per Member'
+    summary 'Model inference backend for isolated per-member Hermes Agents'
+  }
+
+  // ============================================================
+  // LOGICAL RELATIONSHIPS
+  // ============================================================
+
+  // Actors -> Devices
+  admin -> personalDevices 'administers from'
+  family -> personalDevices 'uses at home & remotely'
+  admin -> workLaptop 'uses for day job'
+  kids -> schoolLaptops 'uses for schoolwork & photos'
+  guests -> guestDevices 'connects to Guest WiFi'
+  friends -[game]-> tailscaleCoord 'connects via Tailscale ACL (Option A)'
+  friends -[game]-> dmzGameHost 'connects via UDP 30000/14004 (Option B)'
+
+  // Trusted flows
+  personalDevices -[https]-> traefik 'accesses *.home.<domain> & split-DNS immich.<domain>'
+  personalDevices -[dns]-> adguardPrimary 'queries DNS (UDP/TCP 53)'
+  personalDevices -[dns]-> adguardSecondary 'queries fallback DNS (UDP/TCP 53)'
+  personalDevices -[storageIo]-> nasStorage 'mounts SMB / NFS shares'
+  personalDevices -[control]-> mediaDevices 'casts via mDNS reflection'
+  personalDevices -[control]-> iotDevices 'commissioning / Matter setup'
+  personalDevices -[https]-> ucgUltra 'admin UI/SSH (admin IPs only)'
+  personalDevices -[vpn]-> ucgUltra 'WireGuard VPN when away from home'
+
+  // Work VLAN (strictly internet-only)
+  workLaptop -[vpn]-> ispWan 'direct WAN only (public DNS 1.1.1.1, no LAN access)'
+  ispWan -> corpVpn 'routes corporate VPN traffic'
+
+  // Kids VLAN
+  schoolLaptops -[dns]-> adguardPrimary 'filtered DNS (WAN 53/853 blocked)'
+  schoolLaptops -[dns]-> adguardSecondary 'filtered fallback DNS'
+  schoolLaptops -[https]-> googleDriveSchool 'saves work to shared school Drive folder'
+  schoolLaptops -[https]-> ispWan 'Option A: reaches public immich.<domain> via WAN'
+  schoolLaptops -[https]-> traefik 'Option B (optional): TCP 443 -> Traefik VIP only'
+
+  // IoT & Media VLANs
+  iotDevices -[dns]-> adguardPrimary 'filtered DNS (WAN 53/853 blocked)'
+  iotDevices -[dns]-> adguardSecondary 'filtered fallback DNS'
+  mediaDevices -[dns]-> adguardPrimary 'filtered DNS (WAN 53/853 blocked)'
+  mediaDevices -[https]-> traefik 'streams Jellyfin via 443 (Quick Connect)'
+
+  // Guest VLAN
+  guestDevices -> ispWan 'captive portal, client-isolated WAN only (public DNS)'
+
+  // WAN & Ingress
+  ispWan -[https]-> ucgUltra 'static IPv4 WAN uplink'
+  ucgUltra -[https]-> traefik 'port-forwards TCP 443 (grey-cloud immich.<domain>)'
+  ucgUltra -[game]-> dmzGameHost 'forwards UDP 30000/14004 (Option B only)'
+  traefik -[https]-> kubeVip 'bound to floating Traefik VIP'
+  adguardPrimary -[dns]-> kubeVip 'bound to floating AdGuard VIP (externalTrafficPolicy: Local)'
+
+  // Reverse Proxy, SSO, Certs & DNS Sync
+  traefik -[auth]-> authentik 'validates sessions via embedded forward-auth outpost'
+  traefik -[https]-> immich 'proxies immich.<domain> & immich.home.<domain>'
+  traefik -[https]-> jellyfin 'proxies jellyfin.home.<domain>'
+  traefik -[https]-> homeAssistant 'proxies ha.home.<domain>'
+  traefik -[https]-> monitoring 'proxies grafana/kuma.home.<domain>'
+  traefik -[https]-> hermesAgents 'proxies hermes-<member>.home.<domain> (:9120, internal-only)'
+  authentik -[auth]-> googleAuth 'brokers Log in with Google (family + allowlisted kids)'
+  immich -[auth]-> authentik 'OIDC login'
+  jellyfin -[auth]-> authentik 'SSO plugin (web/mobile)'
+  homeAssistant -[auth]-> authentik 'HACS hass-oidc-auth'
+  monitoring -[auth]-> authentik 'Grafana native OIDC'
+  hermesAgents -[auth]-> authentik 'Native OIDC + per-user forward-auth policy'
+  hermesAgents -[https]-> llmProviders 'Public HTTPS 443 (RFC1918 blocked; spend-capped key/user)'
+  certManager -> cloudflareDns 'DNS-01 ACME wildcard & public certs'
+  adguardSync -> adguardPrimary 'reads primary blocklists & rewrites'
+  adguardSync -> adguardSecondary 'pushes synchronized config to HAOS AdGuard'
+
+  // Home Assistant IoT & Media control (HA initiates)
+  homeAssistant -[control]-> iotDevices 'initiates local control (HA -> IoT)'
+  homeAssistant -[control]-> mediaDevices 'initiates TV/Android TV control (HA -> Media)'
+
+  // Storage, Kids Drive Pull & 3-2-1 Backups
+  authentik -> longhorn 'persists DB/config on 2-replica NVMe'
+  monitoring -> longhorn 'persists Prometheus/Uptime Kuma state'
+  luanti -> longhorn 'persists world saves'
+  hermesAgents -> longhorn 'persists /opt/data (state.db, memories, skills) on RWO PVC/user'
+  immich -> nasStorage 'stores originals & watches kids external libraries'
+  jellyfin -> nasStorage 'reads media library'
+  rcloneKids -[backup]-> googleDriveSchool 'pulls shared kids Drive folders on timer'
+  rcloneKids -> nasStorage 'writes into /mnt/nas/kids/<child>/drive'
+  backupAgent -[backup]-> nasStorage 'reads ZFS snapshots & restic repos'
+  backupAgent -[backup]-> ucgUltra 'pulls UniFi auto-backups via API/SCP'
+  backupAgent -[backup]-> cloudflareR2 'Tier 2 encrypted offsite (vendor-independent)'
+  backupAgent -[backup]-> googleOne 'Tier 3 encrypted offsite (Google One / LLC Shared Drive)'
+
+  // Monitoring & Alerts
+  monitoring -[control]-> ucgUltra 'scrapes prometheus-unifi-exporter'
+  monitoring -[control]-> nas 'scrapes node_exporter & backup health'
+  monitoring -[control]-> haos 'scrapes health & Uptime Kuma checks'
+  monitoring -[control]-> luanti 'UDP heartbeat probe'
+  monitoring -> ntfy 'pushes alerts to admin phone'
+  backupAgent -> ntfy 'alerts on restic check / OAuth failures'
+
+  // Tailscale Option A game access
+  tailscaleRouter -[vpn]-> tailscaleCoord 'maintains tailnet ACLs'
+  tailscaleRouter -[game]-> luanti 'routes authorized friend UDP 30000 traffic'
+
+  // UPS & NUT protection
+  ups -[power]-> ucgUltra 'battery backup'
+  ups -[power]-> us48Poe 'battery backup (feeds 4x Pi 5s & APs via PoE)'
+  ups -[power]-> nas 'battery backup + NUT graceful shutdown'
+  ups -[power]-> haos 'battery backup + NUT graceful shutdown'
+  ups -[power]-> k3s 'NUT graceful shutdown on all 4 Pis (etcd/Longhorn safety)'
+}
