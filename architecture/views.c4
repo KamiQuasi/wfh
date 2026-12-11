@@ -23,12 +23,15 @@ views {
       nas,
       haos,
       dmzGameHost,
+      velorenHost,
+      edgeVps,
       ups,
       ispWan,
       cloudflareR2,
       googleAuth,
       googleOne,
-      corpVpn
+      corpVpn,
+      llmProviders
 
     autoLayout TopBottom
   }
@@ -170,8 +173,10 @@ views {
       k3s.tailscaleRouter,
       nas.immich,
       dmzGameHost,
+      velorenHost,
       tailscaleCoord,
-      googleAuth
+      googleAuth,
+      edgeVps
 
     autoLayout LeftRight
   }
@@ -202,6 +207,46 @@ views {
       k3s.authentik,
       googleAuth,
       nas.immich
+  }
+
+  // ============================================================
+  // 9. ZONE FIREWALL POLICY — allowed flows (deny-by-default)
+  // ============================================================
+  deployment view policy_matrix {
+    title '9. Zone Firewall Policy — Allowed Flows'
+    description 'Zone-based firewall allowlist from PLAN.md between all 9 VLANs + WAN ingress/egress. Any flow not shown is denied. Kids/Guest/Work egress limited to HTTPS with filtered public DNS; Kids WAN 53/853 blocked. Option B adds 443 (Kids) or UDP 30000/14004 (DMZ) only.'
+
+    include
+      home.vlan1Mgmt,
+      home.vlan4Servers,
+      home.vlan10Trusted,
+      home.vlan15Kids,
+      home.vlan20Work,
+      home.vlan30Iot,
+      home.vlan40Media,
+      home.vlan50Guest,
+      home.vlan70Dmz,
+      cloud.ispWan
+
+    include
+      * -> * where tag is #allowed-traffic with {
+        color green
+        line solid
+      }
+
+    exclude * -> * where tag is not #allowed-traffic
+
+    style home.vlan1Mgmt { color zone-mgmt }
+    style home.vlan4Servers { color zone-servers }
+    style home.vlan10Trusted { color zone-trusted }
+    style home.vlan15Kids { color zone-kids }
+    style home.vlan20Work { color zone-work }
+    style home.vlan30Iot { color zone-iot }
+    style home.vlan40Media { color zone-media }
+    style home.vlan50Guest { color zone-guest }
+    style home.vlan70Dmz { color zone-dmz }
+
+    autoLayout LeftRight
   }
 
   // ============================================================

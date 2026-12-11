@@ -1,6 +1,6 @@
 # Home Network Segmentation & Administration Plan
 
-Status: draft plan — created 2026-12-03, revised 2026-12-07
+Status: draft plan — created 2026-12-03, revised 2026-12-11
 Working directory: `/home/ldary/Projects/wfh` (intended to become the network-as-code repo for this effort)
 Architecture diagrams: [`architecture/`](./architecture/) (LikeC4 model) and [`docs/architecture.md`](./docs/architecture.md)
 
@@ -652,8 +652,15 @@ trunks and likely 2.5 GbE NUC NICs are already ahead of the switching gear.
   with **zero WAN access**, PoE-powered from the US-48 or office switch, recording to a UNVR or
   UCG-Max/Fiber NVMe bay (or Frigate on the x86 node).
 
-### 5. Resilience, GitOps & identity maturity
+### 5. Edge ingress privacy, resilience, GitOps & identity maturity
 
+- **WireGuard-to-VPS edge proxy (Pangolin or VPS + WireGuard + Traefik/Caddy):** If you later
+  want to **hide your home static IP**, close port 443 on the UCG Ultra entirely, or absorb DDoS
+  for public UDP game servers, place a ~$4–5/mo VPS at the edge. A WireGuard client on k3s (or
+  the DMZ host) dials *out* to the VPS, which proxies custom-domain HTTPS (`immich.<domain>`)
+  and/or UDP (`30000`/`14004`) back through the tunnel — with no Cloudflare 100 MB upload limit
+  and full custom-domain TLS (unlike Tailscale Funnel, which is limited to `*.ts.net` and
+  HTTP/TCP). Skipped for Phase 1 since you already have a static IP and only expose one app.
 - **Dual-WAN failover (LTE/5G backup):** Connect a cellular backup modem to the UCG Ultra's
   secondary WAN port (port remapping) so WFH video calls stay alive if the primary ISP drops.
 - **GitOps with Flux CD (or Argo CD):** Replace manual `kustomize`/`helm` applies with continuous

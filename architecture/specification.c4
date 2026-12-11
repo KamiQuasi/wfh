@@ -159,6 +159,8 @@ specification {
   tag poe-powered { color amber }
   tag backup-path { color amber }
   tag optional { color gray }
+  tag future { color gray }
+  tag allowed-traffic { color green }
 
   // Deployment node kinds
   deploymentNode site {
@@ -175,6 +177,14 @@ specification {
       color primary
       opacity 15%
       border dashed
+    }
+  }
+
+  deploymentNode firewall {
+    notation 'Next-Gen Firewall / Router'
+    style {
+      shape rectangle
+      color zone-dmz
     }
   }
 

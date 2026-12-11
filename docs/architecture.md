@@ -71,9 +71,10 @@ queried directly by AI assistants:
 | `network_segmentation` | Deployment view | **3. VLAN Segmentation & Deployment Map** | All 9 VLANs (`Mgmt`, `Servers`, `Trusted`, `Kids`, `Work`, `IoT`, `Media`, `Guest`, `DMZ`) and how physical hosts and k3s/NAS/HAOS workloads map onto them. |
 | `physical_power` | Deployment view | **4. Physical Cabling, Office Trunk & UPS/PoE Power** | Physical switch/trunk topology, 2× Cat 6a office trunks, the UCG Ultra 1 GbE LAN inter-VLAN link, and how the UPS backs the 4× Pi 5s and APs via US-48 PoE. |
 | `backups_pipeline` | Element view | **5. 3-2-1 Vendor-Diverse Backups & Kids Drive Pull** | Tier 1 NAS ZFS/sanoid, Tier 2 Cloudflare R2 (independent vendor), Tier 3 Google One / LLC Shared Drive, scheduled UniFi API/SCP backup pull, and the zero-inbound kids Drive-pull workflow. |
-| `remote_and_games` | Element view | **6. Remote Access, Public Immich & Game Servers** | WireGuard VPN Server + split DNS, grey-cloud TCP 443 for `immich.<domain>` (avoiding Cloudflare's 100 MB upload limit), and Option A (Tailscale ACL) vs. Option B (DMZ UDP) for Luanti/Veloren. |
+| `remote_and_games` | Element view | **6. Remote Access, Public Immich & Game Servers** | WireGuard VPN Server + split DNS, grey-cloud TCP 443 for `immich.<domain>`, Option A (Tailscale ACL) vs. Option B (DMZ UDP) for Luanti/Veloren, and the optional WireGuard-to-VPS edge proxy (`edgeVps`, tagged `#future`). |
 | `flow_sso_login` | Dynamic sequence | **7. Flow: Whole-Home SSO Login** | Step-by-step sequence for a family member authenticating to `*.home.<domain>` via AdGuard DNS, Traefik forward-auth, Authentik, and Google OAuth2. |
 | `flow_kids_save` | Dynamic sequence | **8. Flow: Kids School Laptop Zero-Inbound Save** | Step-by-step sequence showing how kids save schoolwork from unmanaged laptops to Google Drive → NAS `rclone` pull → Immich external library → parallel Tier 2/3 encrypted offsite backups. |
+| `policy_matrix` | Deployment view | **9. Zone Firewall Policy — Allowed Flows** | The UCG Ultra zone-based-firewall allowlist rendered as tagged `#allowed-traffic` relationships (with `proto` metadata) between the 9 VLANs and WAN ingress/egress. Any flow not shown is denied. |
 
 > **Drill-down views:** `"implicitViews": true` is enabled in `architecture/likec4.config.json`,
 > so clicking any compound element (`networkCore`, `k3s`, `nas`, `haos`) in the LikeC4 viewer
@@ -112,6 +113,19 @@ All inter-VLAN traffic is **deny-by-default** at the UCG Ultra:
 | 40 | **Media** | `10.10.40.0/24` | Smart TVs & Android TV. AdGuard DNS (WAN 53/853 blocked) + `443 → Traefik VIP` (Jellyfin via Quick Connect) + mDNS casting from Trusted. |
 | 50 | **Guest** | `10.10.50.0/24` | Captive portal, client isolation, rate-limited, public DNS, WAN-only. |
 | 70 | **DMZ** | `10.10.70.0/24` | Isolated zone for optional public UDP game servers (`30000` / `14004`, Option B); zero access to internal VLANs. |
+
+### 2.5. Zone-based firewall policy modeled in LikeC4 (`policy_matrix`)
+
+Following LikeC4's deployment-model guidance for firewalls and allowed traffic:
+
+- The UCG Ultra is modeled as a **`firewall` deployment node** (distinct from generic `hardware`).
+- Every allow rule from the PLAN.md firewall matrix is a **deployment relationship tagged
+  `#allowed-traffic`**, carrying a `proto` metadata key (e.g., `udp/tcp/53`, `tcp/443`, `tcp/445, tcp/2049`).
+  Denied-by-default flows are deliberately not drawn — their absence *is* the policy.
+- `deployment view policy_matrix` shows only the VLAN boundary nodes + `*.ispWan` and renders
+  exclusively `#allowed-traffic` edges (`exclude * -> * where tag is not #allowed-traffic`), so the
+  picture is the allowlist and nothing else. Kids/Guest/Work egress stays HTTPS-with-filtered-DNS only;
+  Kids Option B and DMZ Option B are encoded inline with `proto` metadata.
 
 ### 3. Services, SSO & resilient DNS (`services_platform`, `flow_sso_login`)
 
@@ -165,8 +179,8 @@ All inter-VLAN traffic is **deny-by-default** at the UCG Ultra:
 ```text
 architecture/
 ├── likec4.config.json  # Project metadata, implicitViews, default styles
-├── specification.c4    # Element/relationship/deployment kinds, zone colors, tags
-├── model.c4            # Logical actors, devices, network core, k3s, NAS, HAOS, externals
-├── deployment.c4       # Physical hosts, VLANs, Cat 6a office trunks, UPS/PoE power paths
-└── views.c4            # 8 curated views (element, deployment, and dynamic sequence)
+├── specification.c4    # Element/relationship/deployment kinds (incl. firewall), zone colors, #allowed-traffic & #future tags
+├── model.c4            # Logical actors, devices, network core, k3s, NAS, HAOS, DMZ/Veloren hosts, optional WireGuard-to-VPS edge (edgeVps, #future)
+├── deployment.c4       # Physical hosts, VLANs, Cat 6a office trunks, UPS/PoE power paths, firewall allowlist (#allowed-traffic + proto metadata)
+└── views.c4            # 9 curated views (element, deployment, dynamic sequence)
 ```

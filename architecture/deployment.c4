@@ -12,7 +12,7 @@ deployment {
       #mgmt
       summary 'Untagged native management VLAN for all UniFi gear'
 
-      hardware ucgHost 'UniFi UCG Ultra' {
+      firewall ucgHost 'UniFi UCG Ultra' {
         #ups-backed
         technology '2.5G WAN · 4x 1GbE LAN · ZBF · WireGuard'
         instanceOf networkCore.ucgUltra
@@ -112,8 +112,9 @@ deployment {
 
     vlan vlan70Dmz 'VLAN 70 — DMZ (10.10.70.0/24)' {
       #dmz #optional
-      summary 'Isolated DMZ for optional public UDP game server (Option B)'
+      summary 'Isolated DMZ for optional public UDP game servers (Option B)'
       instanceOf dmzGameHost
+      instanceOf velorenHost
     }
 
     // Physical & Power deployment relationships
@@ -130,6 +131,62 @@ deployment {
     vlan1Mgmt.switchHost -[trunk]-> vlan4Servers.haosNuc '1GbE Servers access port (VLAN 4)'
     vlan1Mgmt.officeCloset -[trunk]-> vlan10Trusted 'Office desktop access ports (VLAN 10)'
     vlan1Mgmt.officeCloset -[power]-> vlan1Mgmt.apNodes 'Optional PoE+ feed for office AP'
+
+    // ============================================================
+    // FIREWALL POLICY — allowed flows (everything else is denied)
+    // Encoded per zone-based firewall allowlist in PLAN.md.
+    // Relationships tagged #allowed-traffic with proto metadata.
+    // ============================================================
+
+    // Trusted (10)
+    vlan10Trusted -> vlan1Mgmt '443/22 (admin IPs only)' {
+      #allowed-traffic
+      metadata { proto 'tcp/443, tcp/22' }
+    }
+    vlan10Trusted -> vlan30Iot 'setup/Matter/device UIs to IoT' {
+      #allowed-traffic
+      metadata { proto 'any' }
+    }
+    vlan10Trusted -> vlan40Media 'casting + mDNS reflection' {
+      #allowed-traffic
+      metadata { proto 'udp/5353, tcp/443 (casting)' }
+    }
+    vlan10Trusted -> vlan4Servers 'AdGuard DNS, HTTPS, SMB, NFS' {
+      #allowed-traffic
+      metadata { proto 'udp/tcp/53, tcp/443, tcp/445, tcp/2049' }
+    }
+
+    // IoT (30)
+    vlan30Iot -> vlan4Servers 'filtered DNS only (HA initiates inbound)' {
+      #allowed-traffic
+      metadata { proto 'udp/tcp/53' }
+    }
+
+    // Media (40)
+    vlan40Media -> vlan4Servers 'AdGuard DNS + Traefik VIP (Jellyfin)' {
+      #allowed-traffic
+      metadata { proto 'udp/tcp/53, tcp/443' }
+    }
+
+    // Kids (15) — default: DNS only; Option B adds exactly one 443 rule
+    vlan15Kids -> vlan4Servers 'filtered DNS (default) + 443 (Option B only)' {
+      #allowed-traffic
+      metadata { proto 'udp/tcp/53 (default), tcp/443 (Option B)' }
+    }
+
+    // Servers (4) — HA control into IoT/Media; backup pull into Mgmt
+    vlan4Servers -> vlan30Iot 'HA control ports (HA initiates)' {
+      #allowed-traffic
+      metadata { proto 'any (HA-initiated)' }
+    }
+    vlan4Servers -> vlan40Media 'HA TV/Android TV control (HA initiates)' {
+      #allowed-traffic
+      metadata { proto 'any (HA-initiated)' }
+    }
+    vlan4Servers -> vlan1Mgmt 'UniFi backup pull (API/SCP) + unifi-exporter' {
+      #allowed-traffic
+      metadata { proto 'tcp/443, tcp/22' }
+    }
   }
 
   site cloud 'Internet & External Providers' {
@@ -144,7 +201,56 @@ deployment {
     instanceOf tailscaleCoord
     instanceOf corpVpn
     instanceOf llmProviders
+    instanceOf edgeVps
   }
 
   cloud.ispWan -[trunk]-> home.vlan1Mgmt.ucgHost '2.5 GbE WAN (Static IPv4)'
+
+  // WAN ingress perimeter (only three allowed entries)
+  cloud.ispWan -> home.vlan4Servers 'inbound 443 -> Traefik VIP (grey-cloud immich.<domain>)' {
+    #allowed-traffic
+    metadata { proto 'tcp/443' }
+  }
+  cloud.ispWan -> home.vlan1Mgmt.ucgHost 'WireGuard VPN (UCG)' {
+    #allowed-traffic
+    metadata { proto 'udp (WireGuard)' }
+  }
+  cloud.ispWan -> home.vlan70Dmz 'UDP 30000/14004 -> DMZ game host (Option B only)' {
+    #allowed-traffic
+    metadata { proto 'udp/30000, udp/14004' }
+  }
+
+  // General egress allowances (each zone may reach the internet only as noted)
+  home.vlan10Trusted -> cloud.ispWan 'outbound (any)' {
+    #allowed-traffic
+    metadata { proto 'any' }
+  }
+  home.vlan4Servers -> cloud.ispWan 'outbound (updates, pulls, ACME)' {
+    #allowed-traffic
+    metadata { proto 'tcp/443' }
+  }
+  home.vlan15Kids -> cloud.ispWan 'outbound HTTPS (filtered; WAN 53/853 blocked)' {
+    #allowed-traffic
+    metadata { proto 'tcp/443' }
+  }
+  home.vlan20Work -> cloud.ispWan 'outbound only, public DNS' {
+    #allowed-traffic
+    metadata { proto 'udp/tcp/443, udp/53 (1.1.1.1)' }
+  }
+  home.vlan30Iot -> cloud.ispWan 'outbound HTTPS (filtered; WAN 53/853 blocked)' {
+    #allowed-traffic
+    metadata { proto 'tcp/443' }
+  }
+  home.vlan40Media -> cloud.ispWan 'outbound HTTPS (filtered; WAN 53/853 blocked)' {
+    #allowed-traffic
+    metadata { proto 'tcp/443' }
+  }
+  home.vlan50Guest -> cloud.ispWan 'client-isolated WAN (public DNS)' {
+    #allowed-traffic
+    metadata { proto 'tcp/443' }
+  }
+  home.vlan70Dmz -> cloud.ispWan 'outbound game traffic only (Option B)' {
+    #allowed-traffic
+    metadata { proto 'udp/30000, udp/14004' }
+  }
 }

@@ -307,8 +307,17 @@ model {
   // ============================================================
   dmzGameHost = platform 'DMZ Game Host (Optional)' {
     #dmz #optional
-    technology 'VLAN 70 (10.10.70.x) · Luanti UDP 30000 / Veloren UDP 14004'
+    technology 'VLAN 70 (10.10.70.x) · Luanti UDP 30000'
     summary 'Isolated public game host (Option B only); zero access to internal VLANs'
+    style {
+      color zone-dmz
+    }
+  }
+
+  velorenHost = platform 'Veloren Game Host (x86, Optional)' {
+    #dmz #optional
+    technology 'QUIC UDP 14004 · Bazzite PC while playing, or dedicated always-on x86 (Future)'
+    summary 'Veloren is far heavier than Luanti (Rust ECS sim) — not Pi 5 / k3s candidate; x86 required'
     style {
       color zone-dmz
     }
@@ -394,6 +403,12 @@ model {
     summary 'Model inference backend for isolated per-member Hermes Agents'
   }
 
+  edgeVps = externalService 'WireGuard-to-VPS Edge Proxy (Future)' {
+    #external #optional #future
+    technology 'Pangolin or $4-5/mo VPS + WireGuard · HTTPS 443 + UDP game ports'
+    summary 'Optional edge ingress: hides home static IP, closes WAN 443, reverse-tunnels immich.<domain>/UDP games back over WireGuard (no Cloudflare 100 MB cap)'
+  }
+
   // ============================================================
   // LOGICAL RELATIONSHIPS
   // ============================================================
@@ -405,7 +420,8 @@ model {
   kids -> schoolLaptops 'uses for schoolwork & photos'
   guests -> guestDevices 'connects to Guest WiFi'
   friends -[game]-> tailscaleCoord 'connects via Tailscale ACL (Option A)'
-  friends -[game]-> dmzGameHost 'connects via UDP 30000/14004 (Option B)'
+  friends -[game]-> dmzGameHost 'connects via UDP 30000 (Luanti, Option B)'
+  friends -[game]-> velorenHost 'connects via UDP 14004 (Veloren, Option A/B)'
 
   // Trusted flows
   personalDevices -[https]-> traefik 'accesses *.home.<domain> & split-DNS immich.<domain>'
@@ -419,7 +435,7 @@ model {
 
   // Work VLAN (strictly internet-only)
   workLaptop -[vpn]-> ispWan 'direct WAN only (public DNS 1.1.1.1, no LAN access)'
-  ispWan -> corpVpn 'routes corporate VPN traffic'
+  workLaptop -[vpn]-> corpVpn 'corp VPN + public DNS over the internet (no LAN access)'
 
   // Kids VLAN
   schoolLaptops -[dns]-> adguardPrimary 'filtered DNS (WAN 53/853 blocked)'
@@ -432,6 +448,7 @@ model {
   iotDevices -[dns]-> adguardPrimary 'filtered DNS (WAN 53/853 blocked)'
   iotDevices -[dns]-> adguardSecondary 'filtered fallback DNS'
   mediaDevices -[dns]-> adguardPrimary 'filtered DNS (WAN 53/853 blocked)'
+  mediaDevices -[dns]-> adguardSecondary 'filtered fallback DNS (HAOS AdGuard)'
   mediaDevices -[https]-> traefik 'streams Jellyfin via 443 (Quick Connect)'
 
   // Guest VLAN
@@ -440,7 +457,8 @@ model {
   // WAN & Ingress
   ispWan -[https]-> ucgUltra 'static IPv4 WAN uplink'
   ucgUltra -[https]-> traefik 'port-forwards TCP 443 (grey-cloud immich.<domain>)'
-  ucgUltra -[game]-> dmzGameHost 'forwards UDP 30000/14004 (Option B only)'
+  ucgUltra -[game]-> dmzGameHost 'forwards UDP 30000 (Luanti, Option B only)'
+  ucgUltra -[game]-> velorenHost 'forwards UDP 14004 (Veloren, Option B only)'
   traefik -[https]-> kubeVip 'bound to floating Traefik VIP'
   adguardPrimary -[dns]-> kubeVip 'bound to floating AdGuard VIP (externalTrafficPolicy: Local)'
 
@@ -487,10 +505,18 @@ model {
   monitoring -[control]-> luanti 'UDP heartbeat probe'
   monitoring -> ntfy 'pushes alerts to admin phone'
   backupAgent -> ntfy 'alerts on restic check / OAuth failures'
+  monitoring -[control]-> velorenHost 'UDP heartbeat probe'
 
   // Tailscale Option A game access
   tailscaleRouter -[vpn]-> tailscaleCoord 'maintains tailnet ACLs'
   tailscaleRouter -[game]-> luanti 'routes authorized friend UDP 30000 traffic'
+  tailscaleRouter -[game]-> velorenHost 'routes authorized friend UDP 14004 traffic'
+
+  // Future: WireGuard-to-VPS edge proxy (k3s dials out; no WAN 443/game ports on UCG)
+  k3s -[vpn]-> edgeVps 'dials out to VPS over WireGuard (reverse tunnel)'
+  edgeVps -[https]-> traefik 'proxies immich.<domain> over WireGuard to Traefik'
+  edgeVps -[game]-> velorenHost 'proxies UDP 14004 over WireGuard (or public DMZ alternative)'
+  edgeVps -[game]-> dmzGameHost 'proxies UDP 30000 over WireGuard (or public DMZ alternative)'
 
   // UPS & NUT protection
   ups -[power]-> ucgUltra 'battery backup'
